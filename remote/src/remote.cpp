@@ -394,3 +394,7 @@ void Remote::toggleDictation() {
     // has focus, which is the message box while it is open.
     QProcess::startDetached(QStringLiteral("omarchy-dictation"), {QStringLiteral("toggle")});
 }
+
+void Remote::toggleKeyboard() {
+    QProcess::startDetached(QStringLiteral("omarchy-keyboard"), {QStringLiteral("toggle")});
+}

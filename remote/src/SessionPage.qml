@@ -79,6 +79,10 @@ Page {
                         onTriggered: { settings.fontSize = Math.max(7, settings.fontSize - 1); fitLater.restart() }
                     }
                     MenuItem {
+                        text: qsTr("Keyboard")
+                        onTriggered: { message.forceActiveFocus(); remote.toggleKeyboard() }
+                    }
+                    MenuItem {
                         text: qsTr("Open in terminal")
                         onTriggered: remote.openTerminal()
                     }

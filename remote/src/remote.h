@@ -70,6 +70,8 @@ public:
     // keyboard is paired.
     Q_INVOKABLE void openTerminal();
     Q_INVOKABLE void toggleDictation();
+    // The phone's own on-screen keyboard (Omarchy's), for when typing beats talking.
+    Q_INVOKABLE void toggleKeyboard();
 
 signals:
     void settingsChanged();

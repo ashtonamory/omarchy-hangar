@@ -13,6 +13,13 @@
 #include "theme.h"
 
 int main(int argc, char *argv[]) {
+    // The message box is for dictation, so focusing it mustn't raise the
+    // phone's keyboard over the screen: without Wayland's text-input the
+    // compositor never hears a text field went on. Dictation still types in
+    // (it sends keys), and the ⋯ menu opens the keyboard when one is wanted.
+    // HANGAR_REMOTE_KEYBOARD=1 keeps the usual behaviour.
+    if (qEnvironmentVariable("HANGAR_REMOTE_KEYBOARD") != QLatin1String("1"))
+        qputenv("QT_IM_MODULE", "none");
     QGuiApplication app(argc, argv);
     app.setApplicationName("hangar-remote");
     app.setOrganizationName("hangar-remote");   // settings: ~/.config/hangar-remote/hangar-remote.conf
