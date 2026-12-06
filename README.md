@@ -71,6 +71,7 @@ After removing it, delete the SUPER+P lines from `~/.config/hypr/bindings.lua`. 
 | Page Up / Page Down | move a page |
 | Enter | open your coding agent in the project |
 | Ctrl+Enter | open a terminal in the project |
+| Shift+Enter | join the project's shared session (see [Hangar Remote](#optional-hangar-remote-on-a-phone)) |
 | Esc | clear the filter, then close |
 
 ## Project folders
@@ -91,6 +92,14 @@ omarchy-shell ashton.hangar search api          # open the panel already filtere
 ```
 
 `open`, `terminal` and `search` work once the panel has been shown at least once since the shell started.
+
+## Optional: Hangar Remote, on a phone
+
+Hangar Remote is a small touch app for a Linux phone (built for an iPhone 5s running Omarchy through [Orchard](https://github.com/OrchardLinux/orchard)). It lists your computer's projects over ssh, and a tap opens that project's **shared session**: your agent running in tmux on the computer, which the desk can join too. The phone shows the agent's screen live, with big keys for what agents ask for (Esc, Tab, Shift+Tab, arrows, Enter, 1 2 3, Ctrl+C) and a box to dictate a message into. "Open in terminal" attaches a real terminal when a keyboard is paired.
+
+On the computer, `hangar-session` runs the shared sessions. Shift+Enter in the panel joins one, and the panel marks projects with a live session. It needs `tmux` and ssh access from the phone. It only acts on folders Hangar lists.
+
+The app is in [`remote/`](remote/README.md): how to build it for the phone and set the phone up.
 
 ## Extra: a session headline for Claude Code
 

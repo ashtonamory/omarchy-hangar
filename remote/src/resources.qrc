@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="ProjectsPage.qml">ProjectsPage.qml</file>
+        <file alias="SessionPage.qml">SessionPage.qml</file>
+        <file alias="KeyButton.qml">KeyButton.qml</file>
+        <file alias="hangar-remote.svg">../share/hangar-remote.svg</file>
+    </qresource>
+</RCC>

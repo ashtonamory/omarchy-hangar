@@ -1,0 +1,34 @@
+#!/bin/bash
+# Run ON the phone, once, as its user (not root): installs ssh and Tailscale,
+# makes this phone's ssh key, and points Hangar Remote at your computer.
+#
+#   bash setup-phone <user>@<computer>      e.g. ashton@omarchy
+#
+# Then add the key it prints to ~/.ssh/authorized_keys on the computer.
+set -euo pipefail
+target=${1:?usage: setup-phone <user>@<computer>}
+
+echo "== Installing openssh and tailscale (asks for your password)"
+sudo pacman -S --needed --noconfirm openssh tailscale
+sudo systemctl enable --now tailscaled
+
+if ! tailscale status >/dev/null 2>&1; then
+  echo "== Signing in to Tailscale: open the link it prints on another device"
+  sudo tailscale up
+fi
+
+if [[ ! -f ~/.ssh/id_ed25519 ]]; then
+  echo "== Making this phone's ssh key"
+  mkdir -p ~/.ssh && chmod 700 ~/.ssh
+  ssh-keygen -t ed25519 -N "" -C "hangar-remote@$(cat /etc/hostname 2>/dev/null || echo phone)" -f ~/.ssh/id_ed25519
+fi
+
+mkdir -p ~/.config/hangar-remote
+cat > ~/.config/hangar-remote/config.json <<JSON
+{ "host": "$target" }
+JSON
+
+echo
+echo "== Done. Add this line to ~/.ssh/authorized_keys on ${target#*@}:"
+echo
+cat ~/.ssh/id_ed25519.pub
