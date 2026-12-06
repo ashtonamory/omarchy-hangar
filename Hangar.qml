@@ -29,6 +29,14 @@ Item {
   property bool scannedOnce: false
   property string agentName: ""
 
+  // "projects" or "sessions" (Tab switches). The sessions are the live shared
+  // ones from hangar-session; ending one takes the key twice.
+  property string mode: "projects"
+  property var sessions: []
+  property string pendingEnd: ""       // a session's path, or "idle", waiting for the second press
+  readonly property string home: Quickshell.env("HOME")
+  function t(key) { return strings.t(key) }
+
   readonly property var current: (selectedIndex >= 0 && selectedIndex < filtered.length) ? filtered[selectedIndex] : null
 
   // The [menu] surface tokens, as the built-in pickers use: a theme that
@@ -42,6 +50,7 @@ Item {
   property color accent: Commons.Color.menu.selectedText
   property color muted: Commons.Color.muted
   property color warning: Commons.Color.warning
+  property color ok: Commons.Color.accent
   readonly property int cornerRadius: Style.cornerRadius
   property string fontFamily: Style.font.menuFamily
 
@@ -57,6 +66,9 @@ Item {
   // ── open / close ────────────────────────────────────────────────
   function open(payloadJson) {
     root.opened = true
+    root.mode = "projects"
+    root.pendingEnd = ""
+    root.rescanSessions()
     root.filterText = ""
     root.selectedIndex = 0
     root.rebuild()
@@ -136,17 +148,58 @@ Item {
     Quickshell.execDetached(["bash", "-lc", 'cd -- "$1" || exit 1; shift; exec "$@"', "bash", project.path].concat(argv))
   }
 
+  function joinSession(session) {
+    if (session) root.launch({ path: session.path }, false, true)
+  }
+
+  function rescanSessions() {
+    if (!sessionsProcess.running) sessionsProcess.running = true
+  }
+
+  function setMode(mode) {
+    root.mode = mode
+    root.pendingEnd = ""
+    root.rescanSessions()
+  }
+
+  // The first press arms it and says so in the footer; the second ends it.
+  function endSelected() {
+    var s = sessionsView.current
+    if (!s) return
+    if (root.pendingEnd !== s.path) { root.pendingEnd = s.path; return }
+    root.pendingEnd = ""
+    Quickshell.execDetached([root.pluginDir + "/hangar-session", "stop", s.path])
+    sessionsAgain.restart()
+  }
+
+  readonly property var idleSessions: root.sessions.filter(function(s) {
+    return s.status === "idle" && s.attached === 0 && !s.phone
+  })
+
+  function endIdle() {
+    if (!root.idleSessions.length) return
+    if (root.pendingEnd !== "idle") { root.pendingEnd = "idle"; return }
+    root.pendingEnd = ""
+    Quickshell.execDetached([root.pluginDir + "/hangar-session", "end-idle"])
+    sessionsAgain.restart()
+  }
+
   function displayAgent(name) {
     return name ? name.charAt(0).toUpperCase() + name.slice(1) : ""
   }
 
-  // Scriptable: omarchy-shell ashton.hangar toggle | open <name> | terminal <name> | search <text>
+  // Scriptable: omarchy-shell ashton.hangar toggle | open <name> | terminal <name> | join <name>
+  //             | search <text> | sessions
   ShellIpc {
     target: "ashton.hangar"
     function toggle(): void { root.toggle() }
     function open(name: string): void { root.launchByName(name, false) }
     function terminal(name: string): void { root.launchByName(name, true) }
     function join(name: string): void { root.launchByName(name, false, true) }
+    function sessions(): void {
+      if (!root.opened) root.open("{}")
+      root.setMode("sessions")
+    }
     function search(text: string): void {
       if (!root.opened) root.open("{}")
       root.setFilter(String(text || "").slice(0, 64))
@@ -161,6 +214,55 @@ Item {
   }
 
   property var pendingLaunch: null
+
+  Process {
+    id: sessionsProcess
+    running: false
+    command: [root.pluginDir + "/hangar-session", "sessions"]
+    stdout: StdioCollector { id: sessionsOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var list = []
+      if (exitCode === 0) { try { list = JSON.parse(sessionsOut.text) } catch (e) { list = [] } }
+      if (!Array.isArray(list)) list = []
+      var keep = sessionsView.current ? sessionsView.current.path : ""
+      root.sessions = list
+      var idx = 0
+      for (var i = 0; i < list.length; i++) if (list[i].path === keep) { idx = i; break }
+      sessionsView.selectedIndex = list.length ? idx : -1
+      if (root.pendingEnd && root.pendingEnd !== "idle"
+          && !list.some(function(s) { return s.path === root.pendingEnd })) root.pendingEnd = ""
+    }
+  }
+
+  // Status pills keep up while the panel is open; the selected screen faster.
+  Timer {
+    interval: 2000
+    repeat: true
+    running: root.opened
+    onTriggered: root.rescanSessions()
+  }
+  Timer {
+    id: sessionsAgain
+    interval: 400
+    onTriggered: root.rescanSessions()
+  }
+
+  Process {
+    id: peekProcess
+    running: false
+    command: sessionsView.current ? [root.pluginDir + "/hangar-session", "peek", sessionsView.current.path] : ["true"]
+    stdout: StdioCollector { id: peekOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      sessionsView.screenText = exitCode === 0 ? peekOut.text.replace(/\s+$/, "") : ""
+    }
+  }
+  Timer {
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.opened && root.mode === "sessions" && sessionsView.current !== null
+    onTriggered: if (!peekProcess.running) peekProcess.running = true
+  }
 
   Process {
     id: scanProcess
@@ -223,6 +325,32 @@ Item {
         Keys.onPressed: function(event) {
           var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
           var shift = (event.modifiers & Qt.ShiftModifier) !== 0
+          if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            root.setMode(root.mode === "projects" ? "sessions" : "projects")
+            event.accepted = true
+            return
+          }
+          if (root.mode === "sessions") {
+            if (event.key === Qt.Key_Escape) {
+              if (root.pendingEnd) root.pendingEnd = ""
+              else root.dismiss()
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+              root.joinSession(sessionsView.current)
+            } else if (ctrl && event.key === Qt.Key_D) {
+              if (shift) root.endIdle()
+              else root.endSelected()
+            } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
+              root.pendingEnd = ""
+              sessionsView.selectedIndex = Math.max(0, sessionsView.selectedIndex - 1)
+            } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
+              root.pendingEnd = ""
+              sessionsView.selectedIndex = Math.min(root.sessions.length - 1, sessionsView.selectedIndex + 1)
+            } else {
+              return
+            }
+            event.accepted = true
+            return
+          }
           if (event.key === Qt.Key_Escape) {
             if (root.filterText) root.setFilter("")
             else root.dismiss()
@@ -256,11 +384,60 @@ Item {
         anchors.bottomMargin: card.contentBottomInset
         anchors.leftMargin: card.contentLeftInset
 
+        // ── tabs ──
+        Row {
+          id: tabs
+          anchors.left: parent.left
+          anchors.top: parent.top
+          spacing: Style.spacing.huge
+          Repeater {
+            model: [
+              { mode: "projects", label: strings.t("projectsTab") },
+              { mode: "sessions", label: strings.t("sessionsTab") + (root.sessions.length ? "  " + root.sessions.length : "") }
+            ]
+            delegate: Column {
+              required property var modelData
+              readonly property bool active: root.mode === modelData.mode
+              spacing: Style.spacing.xs
+              Text {
+                id: tabText
+                textFormat: Text.PlainText
+                text: parent.modelData.label
+                color: parent.active ? root.accent : root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.subtitle
+                font.bold: parent.active
+                MouseArea { anchors.fill: parent; onClicked: root.setMode(parent.parent.modelData.mode) }
+              }
+              Rectangle {
+                width: tabText.implicitWidth
+                height: Math.max(2, Style.space(2))
+                color: parent.active ? root.accent : "transparent"
+              }
+            }
+          }
+        }
+
+        HangarSessions {
+          id: sessionsView
+          hangar: root
+          sessions: root.sessions
+          visible: root.mode === "sessions"
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: tabs.bottom
+          anchors.topMargin: Style.spacing.lg
+          anchors.bottom: footer.top
+          anchors.bottomMargin: Style.spacing.md
+        }
+
         // ── left: filter + list ──
         Item {
           id: leftPane
+          visible: root.mode === "projects"
           anchors.left: parent.left
-          anchors.top: parent.top
+          anchors.top: tabs.bottom
+          anchors.topMargin: Style.spacing.lg
           anchors.bottom: footer.top
           anchors.bottomMargin: Style.spacing.md
           width: Math.round(parent.width * 0.42)
@@ -441,9 +618,11 @@ Item {
         // ── divider ──
         Rectangle {
           id: divider
+          visible: root.mode === "projects"
           anchors.left: leftPane.right
           anchors.leftMargin: root.gap
-          anchors.top: parent.top
+          anchors.top: tabs.bottom
+          anchors.topMargin: Style.spacing.lg
           anchors.bottom: footer.top
           anchors.bottomMargin: Style.spacing.md
           width: 1
@@ -457,11 +636,12 @@ Item {
           anchors.left: divider.right
           anchors.leftMargin: root.gap
           anchors.right: parent.right
-          anchors.top: parent.top
+          anchors.top: tabs.bottom
+          anchors.topMargin: Style.spacing.lg
           anchors.bottom: footer.top
           anchors.bottomMargin: Style.spacing.md
           clip: true
-          visible: root.current !== null
+          visible: root.mode === "projects" && root.current !== null
 
           readonly property var p: root.current || ({})
 
@@ -632,10 +812,19 @@ Item {
           spacing: Style.spacing.huge
 
           Repeater {
-            model: [
+            model: root.mode === "sessions" ? [
+              { key: "↵", label: strings.t("join") },
+              { key: "Ctrl D", label: root.pendingEnd && root.pendingEnd !== "idle" && sessionsView.current
+                  ? strings.t("confirmEnd").arg(sessionsView.current.name) : strings.t("endSession"), warn: root.pendingEnd && root.pendingEnd !== "idle" },
+              { key: "Ctrl Shift D", label: root.pendingEnd === "idle"
+                  ? strings.t("confirmEndIdle").arg(root.idleSessions.length) : strings.t("endIdle"), warn: root.pendingEnd === "idle" },
+              { key: "Tab", label: strings.t("projectsTab") },
+              { key: "Esc", label: strings.t("close") }
+            ] : [
               { key: "↵", label: root.agentName ? strings.t("openAgent").arg(root.displayAgent(root.agentName)) : strings.t("openAgentDefault") },
               { key: "Ctrl ↵", label: strings.t("openTerminal") },
               { key: "Shift ↵", label: strings.t("joinShared") },
+              { key: "Tab", label: strings.t("sessionsTab") },
               { key: "Esc", label: strings.t("close") }
             ]
             delegate: Row {
@@ -662,9 +851,10 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: parent.modelData.label
-                color: root.muted
+                color: parent.modelData.warn ? root.warning : root.muted
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
+                font.bold: !!parent.modelData.warn
               }
             }
           }

@@ -72,6 +72,9 @@ After removing it, delete the SUPER+P lines from `~/.config/hypr/bindings.lua`. 
 | Enter | open your coding agent in the project |
 | Ctrl+Enter | open a terminal in the project |
 | Shift+Enter | join the project's shared session (see [Hangar Remote](#optional-hangar-remote-on-a-phone)) |
+| Tab | switch between Projects and Sessions |
+
+On the **Sessions** tab: every live shared session, with what its agent is doing (working, waiting for you, idle) and its screen. Enter joins one; Ctrl+D ends the selected session and Ctrl+Shift+D ends every idle one nobody is on, each after a second press.
 | Esc | clear the filter, then close |
 
 ## Project folders
@@ -89,6 +92,8 @@ omarchy-shell shell toggle ashton.hangar        # show or hide the panel
 omarchy-shell ashton.hangar open my-app         # agent in ~/Projects/my-app
 omarchy-shell ashton.hangar terminal my-app     # terminal there
 omarchy-shell ashton.hangar search api          # open the panel already filtered
+omarchy-shell ashton.hangar join my-app         # join my-app's shared session
+omarchy-shell ashton.hangar sessions            # open the panel on the Sessions tab
 ```
 
 `open`, `terminal` and `search` work once the panel has been shown at least once since the shell started.

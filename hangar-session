@@ -11,6 +11,7 @@
 #   hangar-session start <path>         start the agent there unless it runs; print the session name
 #   hangar-session attach <path>        start, then attach this terminal to it
 #   hangar-session screen <path>        the visible screen, with colours (ANSI)
+#   hangar-session peek <path>          the screen as plain text, without counting as the phone
 #   hangar-session size <path> <cols> <rows>   size the window for a remote screen
 #   hangar-session keys <path> <key>…   press keys: Enter Escape Up Down Left Right
 #                                       Tab BTab BSpace C-c C-d PageUp PageDown, 0-9, y, n
@@ -196,6 +197,11 @@ screen)
   tmux capture-pane -p -e -t "=$name:" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
   printf '\037cursor %s\n' "$(tmux display-message -p -t "=$name:" '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height}')"
   ;;
+peek)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(need_session "$path") || exit 1
+  tmux capture-pane -p -t "=$name:" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+  ;;
 size)
   path=$(project_path "${1:-}") || exit 1
   name=$(need_session "$path") || exit 1
@@ -243,7 +249,7 @@ stop)
   rm -f -- "$marks/$name"
   ;;
 *)
-  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
   [[ -z $cmd || $cmd == help || $cmd == -h || $cmd == --help ]] || exit 2
   ;;
 esac
