@@ -9,7 +9,18 @@ set -euo pipefail
 target=${1:?usage: setup-phone <user>@<computer>}
 
 echo "== Installing openssh and tailscale (asks for your password)"
-sudo pacman -S --needed --noconfirm openssh tailscale
+sudo pacman -S --needed --noconfirm openssh
+# A phone's package list goes stale between upgrades, and the mirror drops the
+# old package; then take the mirror's current one by name, which pacman still
+# checks against its signature, rather than refreshing the whole list (a
+# partial upgrade).
+if ! pacman -Q tailscale >/dev/null 2>&1 && ! sudo pacman -S --noconfirm tailscale; then
+  arch=$(uname -m)
+  pkg=$(curl -fsSL "http://mirror.archlinuxarm.org/$arch/extra/" |
+    grep -o "tailscale-[0-9][^\"<>]*-$arch\.pkg\.tar\.xz" | sort -uV | tail -1)
+  [[ -n $pkg ]] || { echo "Can't find tailscale on the mirror" >&2; exit 1; }
+  sudo pacman -U --noconfirm "http://mirror.archlinuxarm.org/$arch/extra/$pkg"
+fi
 sudo systemctl enable --now tailscaled
 
 if ! tailscale status >/dev/null 2>&1; then
