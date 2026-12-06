@@ -236,7 +236,8 @@ Item {
       anchors.bottom: parent.bottom
       width: parent.width
       radius: Math.max(2, hangar.cornerRadius / 2)
-      color: Qt.alpha(hangar.selectedBackground, 0.5)
+      // A shade darker than the panel, like a terminal sunk into it.
+      color: Qt.darker(hangar.background, 1.35)
       border.width: 1
       border.color: Qt.alpha(hangar.border, 0.25)
       clip: true
