@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hangar
+Comment=Your computer's projects and their agent sessions
+Exec=hangar-remote
+Icon=hangar-remote
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=hangar-remote

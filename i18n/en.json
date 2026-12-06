@@ -13,5 +13,7 @@
   "openAgent": "Open %1",
   "openAgentDefault": "Open agent",
   "openTerminal": "Terminal",
-  "close": "Close"
+  "close": "Close",
+  "live": "live",
+  "joinShared": "Shared session"
 }

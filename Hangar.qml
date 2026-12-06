@@ -9,7 +9,8 @@ import "HangarFilter.js" as HangarFilter
 
 // Hangar: a keyboard-first picker of project folders. Enter opens the
 // default coding agent (`omarchy agent`) in the folder; Ctrl+Enter opens a
-// plain terminal there. Summon with: omarchy-shell shell toggle ashton.hangar
+// plain terminal there; Shift+Enter joins the project's shared session, the
+// one Hangar Remote drives from a phone (hangar-session, in tmux). Summon with: omarchy-shell shell toggle ashton.hangar
 Item {
   id: root
 
@@ -119,7 +120,7 @@ Item {
   function pageSize() { return Math.max(1, Math.floor(list.height / root.rowHeight) - 1) }
 
   // ── launch ──────────────────────────────────────────────────────
-  function launch(project, terminalOnly) {
+  function launch(project, terminalOnly, shared) {
     if (!project || !project.path) return
     root.dismiss()
     // The shell starts it, so it outlives this panel; omarchy-agent and the
@@ -127,7 +128,9 @@ Item {
     // A login shell gives it the session PATH, as Util.execArgv does; the path
     // and argv only ever land in positional parameters, so a folder name is
     // never read as shell code.
-    var argv = terminalOnly
+    var argv = shared
+      ? ["uwsm-app", "--", "xdg-terminal-exec", "--dir=" + project.path, root.pluginDir + "/hangar-session", "attach", project.path]
+      : terminalOnly
       ? ["uwsm-app", "--", "xdg-terminal-exec", "--dir=" + project.path]
       : ["omarchy-agent", "--pick"]
     Quickshell.execDetached(["bash", "-lc", 'cd -- "$1" || exit 1; shift; exec "$@"', "bash", project.path].concat(argv))
@@ -143,15 +146,16 @@ Item {
     function toggle(): void { root.toggle() }
     function open(name: string): void { root.launchByName(name, false) }
     function terminal(name: string): void { root.launchByName(name, true) }
+    function join(name: string): void { root.launchByName(name, false, true) }
     function search(text: string): void {
       if (!root.opened) root.open("{}")
       root.setFilter(String(text || "").slice(0, 64))
     }
   }
 
-  function launchByName(name, terminalOnly) {
+  function launchByName(name, terminalOnly, shared) {
     var wanted = String(name || "")
-    root.pendingLaunch = { name: wanted, terminal: terminalOnly }
+    root.pendingLaunch = { name: wanted, terminal: terminalOnly, shared: !!shared }
     // Always against a fresh scan, so a just-created folder is found.
     root.rescan()
   }
@@ -161,7 +165,8 @@ Item {
   Process {
     id: scanProcess
     running: false
-    command: [root.pluginDir + "/hangar-scan"]
+    // hangar-session list is hangar-scan plus each project's live shared session.
+    command: [root.pluginDir + "/hangar-session", "list"]
     stdout: StdioCollector { id: scanOut; waitForEnd: true }
     onExited: function(exitCode) {
       root.scanning = false
@@ -171,7 +176,7 @@ Item {
         var want = root.pendingLaunch
         root.pendingLaunch = null
         for (var i = 0; i < root.projects.length; i++) {
-          if (root.projects[i].name === want.name) { root.launch(root.projects[i], want.terminal); return }
+          if (root.projects[i].name === want.name) { root.launch(root.projects[i], want.terminal, want.shared); return }
         }
       }
     }
@@ -217,11 +222,12 @@ Item {
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
           var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+          var shift = (event.modifiers & Qt.ShiftModifier) !== 0
           if (event.key === Qt.Key_Escape) {
             if (root.filterText) root.setFilter("")
             else root.dismiss()
           } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            root.launch(root.current, ctrl)
+            root.launch(root.current, ctrl && !shift, shift)
           } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
             root.move(-1)
           } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
@@ -376,6 +382,15 @@ Item {
                 spacing: Style.spacing.md
                 width: Math.min(implicitWidth, parent.width * 0.45)
 
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.verticalCenter: parent.verticalCenter
+                  visible: !!parent.parent.modelData.session
+                  text: "󰐊 " + strings.t("live")
+                  color: root.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                }
                 Text {
                   textFormat: Text.PlainText
                   anchors.verticalCenter: parent.verticalCenter
@@ -620,6 +635,7 @@ Item {
             model: [
               { key: "↵", label: root.agentName ? strings.t("openAgent").arg(root.displayAgent(root.agentName)) : strings.t("openAgentDefault") },
               { key: "Ctrl ↵", label: strings.t("openTerminal") },
+              { key: "Shift ↵", label: strings.t("joinShared") },
               { key: "Esc", label: strings.t("close") }
             ]
             delegate: Row {

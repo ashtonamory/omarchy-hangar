@@ -1,0 +1,12 @@
+#!/bin/bash
+# Builds Hangar Remote for an aarch64 phone (the iPhone 5s on Orchard's Omarchy)
+# in an Arch Linux ARM container under qemu-user, since the phone has no
+# compiler. Its Qt must match the phone's: set HANGAR_REMOTE_IMAGE to an image
+# with qt6-base, qt6-declarative, cmake and a compiler (Stride's works).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=${HANGAR_REMOTE_IMAGE:-localhost/stride-aarch64-build:latest}
+podman run --rm --arch arm64 -v "$PWD:/src:Z" -w /src "$image" bash -c '
+  cmake -S . -B build-aarch64 -DCMAKE_BUILD_TYPE=Release >/dev/null &&
+  cmake --build build-aarch64 --target hangar-remote -j"$(nproc)"'
+echo "build-aarch64/hangar-remote"

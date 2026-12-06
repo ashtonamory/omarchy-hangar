@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# hangar-session: one shared agent session per project, kept in tmux, so the
+# desk and a remote device (Hangar Remote on a phone) can come back to the same
+# live session.
+#
+#   hangar-session list                 projects as JSON (hangar-scan), each with
+#                                       "session": its live tmux session or ""
+#   hangar-session start <path>         start the agent there unless it runs; print the session name
+#   hangar-session attach <path>        start, then attach this terminal to it
+#   hangar-session screen <path>        the visible screen, with colours (ANSI)
+#   hangar-session size <path> <cols> <rows>   size the window for a remote screen
+#   hangar-session keys <path> <key>…   press keys: Enter Escape Up Down Left Right
+#                                       Tab BTab BSpace C-c C-d PageUp PageDown, 0-9, y, n
+#   hangar-session type <path>          type the text on stdin, as typed (no Enter)
+#   hangar-session stop <path>          end the session
+#
+# <path> must be a project folder Hangar lists (a direct child of a root in
+# ~/.config/omarchy/hangar.json, or ~/Projects and ~/Work), so a remote caller
+# can't point this anywhere else.
+#
+# HANGAR_SESSION_AGENT replaces the agent command (default
+# `omarchy-agent --inline`, your default agent), for tests.
+set -uo pipefail
+
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+prefix=hangar-
+
+die() { echo "hangar-session: $*" >&2; exit 1; }
+
+roots() {
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hangar.json" r found=0
+  if [[ -f $config ]]; then
+    while IFS= read -r r; do
+      [[ -n $r ]] && { printf '%s\n' "${r/#\~/$HOME}"; found=1; }
+    done < <(jq -r '.roots[]? // empty' "$config" 2>/dev/null)
+  fi
+  ((found)) || printf '%s\n' "$HOME/Projects" "$HOME/Work"
+}
+
+# The project folder, resolved, or an error when it isn't one Hangar lists.
+project_path() {
+  local want=${1:-} real root
+  [[ -n $want ]] || die "no project given"
+  real=$(readlink -f -- "${want/#\~/$HOME}" 2>/dev/null) || die "no such project: $want"
+  [[ -d $real ]] || die "no such project: $want"
+  while IFS= read -r root; do
+    root=$(readlink -f -- "$root" 2>/dev/null) || continue
+    if [[ $(dirname -- "$real") == "$root" && $(basename -- "$real") != .* ]]; then
+      printf '%s\n' "$real"
+      return 0
+    fi
+  done < <(roots)
+  die "not a Hangar project: $want"
+}
+
+# The live session started in this folder, found by the folder it was started
+# in, so two projects of the same name under different roots stay apart.
+session_for() {
+  tmux list-sessions -F '#{session_name}'$'\t''#{session_path}' 2>/dev/null |
+    awk -F '\t' -v p="$1" -v pre="$prefix" 'index($1, pre) == 1 && $2 == p { print $1; exit }'
+}
+
+new_name() {
+  local base n=2 name
+  # tmux won't take "." or ":" in a session name.
+  base=$prefix$(basename -- "$1" | tr -c 'A-Za-z0-9_-' '-' | sed 's/-*$//')
+  name=$base
+  while tmux has-session -t "=$name" 2>/dev/null; do name=$base-$((n++)); done
+  printf '%s\n' "$name"
+}
+
+start() {
+  local path=$1 name
+  name=$(session_for "$path")
+  if [[ -z $name ]]; then
+    name=$(new_name "$path")
+    # A login shell gives the agent the session PATH, whoever starts tmux (a
+    # terminal on the desk, or ssh from the phone). When the agent exits the
+    # session ends with it, so the next pick starts a fresh one.
+    tmux new-session -d -s "$name" -c "$path" -x 120 -y 40 \
+      bash -lc "exec ${HANGAR_SESSION_AGENT:-omarchy-agent --inline}" \; set-option status off >/dev/null ||
+      die "tmux could not start the session"
+  fi
+  printf '%s\n' "$name"
+}
+
+need_session() {
+  local name
+  name=$(session_for "$1")
+  [[ -n $name ]] || die "no live session for $(basename -- "$1")"
+  printf '%s\n' "$name"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+list)
+  sessions=$(tmux list-sessions -F '#{session_name}'$'\t''#{session_path}' 2>/dev/null |
+    awk -F '\t' -v pre="$prefix" 'index($1, pre) == 1' |
+    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {(.[1]): .[0]}) | add // {}')
+  "$here/hangar-scan" | jq -c --argjson s "$sessions" 'map(. + {session: ($s[.path] // "")})'
+  ;;
+start)
+  path=$(project_path "${1:-}") || exit 1
+  start "$path"
+  ;;
+attach)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(start "$path") || exit 1
+  # A phone may have sized the window for its screen; follow this terminal again.
+  tmux set-option -w -t "=$name:" window-size latest >/dev/null 2>&1
+  if [[ -n ${TMUX:-} ]]; then exec tmux switch-client -t "=$name"; fi
+  exec tmux attach-session -t "=$name"
+  ;;
+screen)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(need_session "$path") || exit 1
+  tmux capture-pane -p -e -t "=$name:" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+  printf '\037cursor %s\n' "$(tmux display-message -p -t "=$name:" '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height}')"
+  ;;
+size)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(need_session "$path") || exit 1
+  [[ ${2:-} =~ ^[0-9]+$ && ${3:-} =~ ^[0-9]+$ ]] || die "size needs columns and rows"
+  cols=$(( $2 < 20 ? 20 : $2 > 300 ? 300 : $2 ))
+  rows=$(( $3 < 8 ? 8 : $3 > 200 ? 200 : $3 ))
+  tmux resize-window -t "=$name:" -x "$cols" -y "$rows"
+  ;;
+keys)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(need_session "$path") || exit 1
+  shift
+  (($#)) || die "no keys given"
+  for k in "$@"; do
+    [[ $k =~ ^(Enter|Escape|Up|Down|Left|Right|Tab|BTab|BSpace|C-c|C-d|C-o|C-r|PageUp|PageDown|Home|End|Space|[0-9]|y|n)$ ]] ||
+      die "key not allowed: $k"
+  done
+  tmux send-keys -t "=$name:" "$@"
+  ;;
+type)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(need_session "$path") || exit 1
+  text=$(cat)
+  [[ -n $text ]] || exit 0
+  # Lines are typed one by one with a soft newline between them (Shift+Enter
+  # in most agents is a literal newline in the prompt), so a dictated
+  # paragraph doesn't send itself halfway.
+  first=1
+  while IFS= read -r line || [[ -n $line ]]; do
+    ((first)) || tmux send-keys -t "=$name:" S-Enter
+    first=0
+    [[ -n $line ]] && tmux send-keys -t "=$name:" -l -- "$line"
+  done <<<"$text"
+  ;;
+stop)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(need_session "$path") || exit 1
+  tmux kill-session -t "=$name"
+  ;;
+*)
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  [[ -z $cmd || $cmd == help || $cmd == -h || $cmd == --help ]] || exit 2
+  ;;
+esac
