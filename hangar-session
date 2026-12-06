@@ -53,11 +53,18 @@ project_path() {
   die "not a Hangar project: $want"
 }
 
+# Hangar's sessions as "name<TAB>folder". tmux prints a tab as "_" without a
+# UTF-8 locale (as over a bare ssh), so it prints a space, and the split is at
+# the first one: Hangar's session names have none.
+sessions_with_paths() {
+  tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null |
+    awk -v pre="$prefix" 'index($0, pre) == 1 { i = index($0, " "); print substr($0, 1, i - 1) "\t" substr($0, i + 1) }'
+}
+
 # The live session started in this folder, found by the folder it was started
 # in, so two projects of the same name under different roots stay apart.
 session_for() {
-  tmux list-sessions -F '#{session_name}'$'\t''#{session_path}' 2>/dev/null |
-    awk -F '\t' -v p="$1" -v pre="$prefix" 'index($1, pre) == 1 && $2 == p { print $1; exit }'
+  sessions_with_paths | awk -F '\t' -v p="$1" '$2 == p { print $1; exit }'
 }
 
 new_name() {
@@ -95,8 +102,7 @@ cmd=${1:-}
 shift || true
 case $cmd in
 list)
-  sessions=$(tmux list-sessions -F '#{session_name}'$'\t''#{session_path}' 2>/dev/null |
-    awk -F '\t' -v pre="$prefix" 'index($1, pre) == 1' |
+  sessions=$(sessions_with_paths |
     jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {(.[1]): .[0]}) | add // {}')
   "$here/hangar-scan" | jq -c --argjson s "$sessions" 'map(. + {session: ($s[.path] // "")})'
   ;;

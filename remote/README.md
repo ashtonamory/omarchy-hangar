@@ -60,6 +60,7 @@ From the computer, with the phone on USB:
 
 ```sh
 orchard push --user tablet build-aarch64/hangar-remote /home/tablet/.local/bin/hangar-remote
+orchard exec --user tablet -- chmod +x /home/tablet/.local/bin/hangar-remote
 orchard push --user tablet share/hangar-remote.svg /home/tablet/.local/share/icons/hicolor/scalable/apps/hangar-remote.svg
 orchard push --user tablet share/hangar-remote.desktop /home/tablet/.local/share/applications/hangar-remote.desktop
 orchard push --user tablet bin/setup-phone /home/tablet/hangar-setup.sh
