@@ -5,6 +5,9 @@
 #
 #   hangar-session list                 projects as JSON (hangar-scan), each with
 #                                       "session": its live tmux session or ""
+#   hangar-session sessions             the live sessions as JSON: project, status
+#                                       (working, waiting, idle), who is on it, a preview
+#   hangar-session end-idle             end every idle session nobody is on; print their names
 #   hangar-session start <path>         start the agent there unless it runs; print the session name
 #   hangar-session attach <path>        start, then attach this terminal to it
 #   hangar-session screen <path>        the visible screen, with colours (ANSI)
@@ -12,6 +15,7 @@
 #   hangar-session keys <path> <key>…   press keys: Enter Escape Up Down Left Right
 #                                       Tab BTab BSpace C-c C-d PageUp PageDown, 0-9, y, n
 #   hangar-session type <path>          type the text on stdin, as typed (no Enter)
+#   hangar-session left <path>          the phone closed the session's screen
 #   hangar-session stop <path>          end the session
 #
 # <path> must be a project folder Hangar lists (a direct child of a root in
@@ -57,7 +61,8 @@ project_path() {
 # UTF-8 locale (as over a bare ssh), so it prints a space, and the split is at
 # the first one: Hangar's session names have none.
 sessions_with_paths() {
-  tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null |
+  # No tmux server just means no sessions.
+  { tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null || true; } |
     awk -v pre="$prefix" 'index($0, pre) == 1 { i = index($0, " "); print substr($0, 1, i - 1) "\t" substr($0, i + 1) }'
 }
 
@@ -65,6 +70,62 @@ sessions_with_paths() {
 # in, so two projects of the same name under different roots stay apart.
 session_for() {
   sessions_with_paths | awk -F '\t' -v p="$1" '$2 == p { print $1; exit }'
+}
+
+# The phone reads a screen instead of attaching, so each read leaves a mark;
+# a mark from the last few seconds means the phone has the session open.
+marks="${XDG_RUNTIME_DIR:-/tmp}/hangar-session"
+viewing_window=5
+
+# What the agent is doing, read off its screen (Claude Code's wording; other
+# agents read as idle unless they say the same): "waiting" when a numbered
+# choice is up, "working" while it says "esc to interrupt", else "idle".
+# Then a one-line preview: the question when waiting, else the last line of
+# the conversation above the prompt box.
+read_screen() {
+  tmux capture-pane -p -t "=$1:" 2>/dev/null | awk '
+    { line[NR] = $0 }
+    /^[[:space:]]*❯ ?[0-9]+\./ { waiting = 1; if (!choice) choice = NR }
+    tolower($0) ~ /esc to interrupt/ { working = 1 }
+    /^[[:space:]]*─{10,}/ { rule[++rules] = NR }
+    END {
+      status = waiting ? "waiting" : working ? "working" : "idle"
+      last = rules >= 2 ? rule[rules - 1] - 1 : NR
+      preview = ""
+      if (waiting) {
+        for (i = choice - 1; i > 0 && i > choice - 8; i--) if (line[i] ~ /\?[[:space:]]*$/) { preview = line[i]; break }
+        if (preview == "") preview = line[choice]
+      } else {
+        # The last paragraph above the prompt box, its wrapped lines joined,
+        # so the card starts where the message does.
+        for (i = last; i > 0; i--) if (line[i] ~ /[^[:space:]]/ && line[i] !~ /^[[:space:]]*[─│╭╮╰╯]/) break
+        end = i
+        while (i > 1 && line[i - 1] ~ /[^[:space:]]/ && line[i - 1] !~ /^[[:space:]]*[─│╭╮╰╯]/ && end - i < 8) i--
+        for (j = i; j <= end && j > 0; j++) { t = line[j]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); preview = preview (preview == "" ? "" : " ") t }
+      }
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", preview)
+      print status
+      print substr(preview, 1, 160)
+    }'
+}
+
+sessions_json() {
+  local now name path created activity attached command status preview viewed phone
+  now=$(date +%s)
+  sessions_with_paths | while IFS=$'\t' read -r name path; do
+    IFS=' ' read -r created activity attached command < <(tmux display-message -p -t "=$name:" \
+      '#{session_created} #{window_activity} #{session_attached} #{pane_current_command}')
+    { IFS= read -r status; IFS= read -r preview; } < <(read_screen "$name")
+    viewed=$(stat -c %Y -- "$marks/$name" 2>/dev/null || echo 0)
+    phone=false
+    ((now - viewed <= viewing_window)) && phone=true
+    jq -n -c --arg session "$name" --arg path "$path" --arg status "$status" --arg preview "$preview" \
+      --arg command "$command" --argjson created "${created:-0}" --argjson activity "${activity:-0}" \
+      --argjson attached "${attached:-0}" --argjson phone "$phone" --argjson now "$now" \
+      '{session: $session, path: $path, name: ($path | split("/") | last), status: $status,
+        preview: $preview, agent: $command, created: $created, activity: $activity,
+        idle: ($now - $activity), age: ($now - $created), attached: $attached, phone: $phone}'
+  done | jq -s -c 'sort_by(-.activity)'
 }
 
 new_name() {
@@ -106,6 +167,16 @@ list)
     jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {(.[1]): .[0]}) | add // {}')
   "$here/hangar-scan" | jq -c --argjson s "$sessions" 'map(. + {session: ($s[.path] // "")})'
   ;;
+sessions)
+  sessions_json
+  ;;
+end-idle)
+  # Idle, with no terminal attached and the phone not looking at it.
+  sessions_json | jq -r '.[] | select(.status == "idle" and .attached == 0 and (.phone | not)) | .session' |
+    while IFS= read -r name; do
+      tmux kill-session -t "=$name" && printf '%s\n' "$name"
+    done
+  ;;
 start)
   path=$(project_path "${1:-}") || exit 1
   start "$path"
@@ -121,6 +192,7 @@ attach)
 screen)
   path=$(project_path "${1:-}") || exit 1
   name=$(need_session "$path") || exit 1
+  mkdir -p -m 700 "$marks" && touch -- "$marks/$name"
   tmux capture-pane -p -e -t "=$name:" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
   printf '\037cursor %s\n' "$(tmux display-message -p -t "=$name:" '#{cursor_x} #{cursor_y} #{pane_width} #{pane_height}')"
   ;;
@@ -158,13 +230,20 @@ type)
     [[ -n $line ]] && tmux send-keys -t "=$name:" -l -- "$line"
   done <<<"$text"
   ;;
+left)
+  path=$(project_path "${1:-}") || exit 1
+  name=$(session_for "$path")
+  [[ -n $name ]] && rm -f -- "$marks/$name"
+  exit 0
+  ;;
 stop)
   path=$(project_path "${1:-}") || exit 1
   name=$(need_session "$path") || exit 1
   tmux kill-session -t "=$name"
+  rm -f -- "$marks/$name"
   ;;
 *)
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   [[ -z $cmd || $cmd == help || $cmd == -h || $cmd == --help ]] || exit 2
   ;;
 esac

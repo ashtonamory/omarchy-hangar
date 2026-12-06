@@ -4,6 +4,8 @@
         <file alias="ProjectsPage.qml">ProjectsPage.qml</file>
         <file alias="SessionPage.qml">SessionPage.qml</file>
         <file alias="KeyButton.qml">KeyButton.qml</file>
+        <file alias="SessionCard.qml">SessionCard.qml</file>
+        <file alias="ConfirmSheet.qml">ConfirmSheet.qml</file>
         <file alias="hangar-remote.svg">../share/hangar-remote.svg</file>
     </qresource>
 </RCC>

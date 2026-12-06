@@ -23,6 +23,16 @@ ApplicationWindow {
     readonly property color line: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.14))
     readonly property color warning: theme.colors["yellow"]
     readonly property color danger: theme.colors["red"]
+    readonly property color ok: theme.colors["green"]
+
+    // "now", "4m", "3h", "2d": how long ago, as short as the cards need.
+    function since(seconds) {
+        const s = Math.max(0, Math.floor(seconds || 0))
+        if (s < 60) return qsTr("now")
+        if (s < 3600) return qsTr("%1m").arg(Math.floor(s / 60))
+        if (s < 86400) return qsTr("%1h").arg(Math.floor(s / 3600))
+        return qsTr("%1d").arg(Math.floor(s / 86400))
+    }
     readonly property string mono: "JetBrainsMono Nerd Font"
 
     StackView {

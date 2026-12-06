@@ -141,6 +141,39 @@ private slots:
         QVERIFY(!remote.live());
     }
 
+    void listsAndEndsSessions() {
+        Theme theme(tmp.filePath("no-theme"));
+        Remote remote(&theme, settings("computer"), fakeSsh());
+        QSignalSpy opened(&remote, &Remote::opened);
+        remote.open(projectA, "alpha");
+        QVERIFY(opened.wait(10000));
+        remote.close();
+
+        QSignalSpy sessions(&remote, &Remote::sessionsChanged);
+        QTRY_COMPARE_WITH_TIMEOUT(remote.sessions().size(), 1, 10000);
+        const QVariantMap s = remote.sessions().first().toMap();
+        QCOMPARE(s.value("name").toString(), QString("alpha"));
+        QCOMPARE(s.value("status").toString(), QString("idle"));
+        QCOMPARE(s.value("attached").toInt(), 0);
+
+        // Once the phone has left it (a last screen read can land just
+        // after), nobody is on it.
+        QTRY_VERIFY_WITH_TIMEOUT((remote.refreshSessions(),
+            !remote.sessions().isEmpty() && !remote.sessions().first().toMap().value("phone").toBool()), 10000);
+
+        // Idle and nobody on it, so End idle takes it.
+        remote.endIdle();
+        QTRY_COMPARE_WITH_TIMEOUT(remote.sessions().size(), 0, 10000);
+
+        // A session opened here is ended by path.
+        remote.open(projectB, "has space");
+        QVERIFY(opened.wait(10000));
+        QTRY_COMPARE_WITH_TIMEOUT((remote.refreshSessions(), remote.sessions().size()), 1, 10000);
+        remote.endSession(projectB);
+        QCOMPARE(remote.currentPath(), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(remote.sessions().size(), 0, 10000);
+    }
+
     void refusesFoldersOutsideTheRoots() {
         Theme theme(tmp.filePath("no-theme"));
         Remote remote(&theme, settings("computer"), fakeSsh());
@@ -181,17 +214,31 @@ private slots:
         engine.load(QUrl("qrc:/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
         QTRY_COMPARE_WITH_TIMEOUT(remote.projects().size(), 2, 10000);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        const QString shot = qEnvironmentVariable("HANGAR_REMOTE_SCREENSHOT");
+        if (!shot.isEmpty()) {
+            QTest::qWait(500);
+            window->grabWindow().save(QString(shot).replace(".png", "-nosessions.png"));
+        }
+        // A session already running elsewhere shows on home as a card.
+        QProcess::execute(QFINDTESTDATA("../../hangar-session"), {"start", projectB});
+        remote.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(remote.sessions().size(), 1, 10000);
+        if (!shot.isEmpty()) {
+            QTest::qWait(800);
+            window->grabWindow().save(QString(shot).replace(".png", "-home.png"));
+        }
         QSignalSpy opened(&remote, &Remote::opened);
         remote.open(projectA, "alpha");
         QVERIFY(opened.wait(10000));
         QTRY_VERIFY_WITH_TIMEOUT(!remote.screenHtml().isEmpty(), 10000);
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        if (const QString shot = qEnvironmentVariable("HANGAR_REMOTE_SCREENSHOT"); !shot.isEmpty()) {
+        if (!shot.isEmpty()) {
             remote.send("Fix the failing test in the parser", false);
             QTest::qWait(1500);
             window->grabWindow().save(shot);
         }
         remote.stop();
+        QProcess::execute(QFINDTESTDATA("../../hangar-session"), {"stop", projectB});
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 };

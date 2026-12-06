@@ -24,6 +24,7 @@ class Remote : public QObject {
     Q_PROPERTY(bool configured READ configured NOTIFY settingsChanged)
     Q_PROPERTY(QString configPath READ configPath CONSTANT)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
+    Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
@@ -43,6 +44,7 @@ public:
     bool configured() const { return !m_host.isEmpty(); }
     QString configPath() const { return m_configPath; }
     QVariantList projects() const { return m_projects; }
+    QVariantList sessions() const { return m_sessions; }
     bool loading() const { return m_loading; }
     QString error() const { return m_error; }
     QString currentPath() const { return m_currentPath; }
@@ -59,6 +61,12 @@ public:
 
     Q_INVOKABLE void reloadSettings();
     Q_INVOKABLE void refresh();
+    // The live sessions only, quietly: the home screen asks every few seconds.
+    Q_INVOKABLE void refreshSessions();
+    // Ends a project's session, open or not.
+    Q_INVOKABLE void endSession(const QString &path);
+    // Ends every idle session nobody is on (no terminal attached, not open here).
+    Q_INVOKABLE void endIdle();
     Q_INVOKABLE void open(const QString &path, const QString &name);
     Q_INVOKABLE void close();
     Q_INVOKABLE void press(const QStringList &keys);
@@ -76,6 +84,7 @@ public:
 signals:
     void settingsChanged();
     void projectsChanged();
+    void sessionsChanged();
     void loadingChanged();
     void errorChanged();
     void currentChanged();
@@ -90,6 +99,7 @@ private:
     void run(const QStringList &args, const QByteArray &input, Done done, int timeoutMs = 20000);
     QStringList sshArguments() const;
     void setError(const QString &error);
+    void leaveCurrent();
     void setLoading(bool on);
     void setOpening(bool on);
     void pollSoon(int ms = 120);
@@ -105,6 +115,9 @@ private:
     QString m_command;
     QString m_controlPath;
     QVariantList m_projects;
+    QVariantList m_sessions;
+    bool m_sessionsInFlight = false;
+    bool m_sessionsAgain = false;
     bool m_loading = false;
     QString m_error;
     QString m_currentPath;

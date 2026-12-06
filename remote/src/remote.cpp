@@ -196,6 +196,7 @@ void Remote::refresh() {
             p[QStringLiteral("changed")] = o.value(QStringLiteral("changed")).toInt();
             p[QStringLiteral("git")] = o.value(QStringLiteral("git")).toBool();
             p[QStringLiteral("live")] = !o.value(QStringLiteral("session")).toString().isEmpty();
+            p[QStringLiteral("active")] = o.value(QStringLiteral("active")).toDouble();
             const QJsonObject last = o.value(QStringLiteral("commits")).toArray().first().toObject();
             p[QStringLiteral("lastSubject")] = last.value(QStringLiteral("subject")).toString();
             p[QStringLiteral("lastWhen")] = last.value(QStringLiteral("when")).toString();
@@ -205,7 +206,57 @@ void Remote::refresh() {
         setError({});
         m_projects = projects;
         emit projectsChanged();
+        // After the list, not beside it: the first call opens the shared
+        // connection, and a second one racing it can fail.
+        refreshSessions();
     });
+}
+
+void Remote::refreshSessions() {
+    if (m_host.isEmpty())
+        return;
+    // One at a time; one asked for meanwhile runs after it, since what it
+    // follows (an End) may have changed the answer.
+    if (m_sessionsInFlight) {
+        m_sessionsAgain = true;
+        return;
+    }
+    m_sessionsInFlight = true;
+    run({QStringLiteral("sessions")}, {}, [this](int code, const QByteArray &out, const QByteArray &) {
+        m_sessionsInFlight = false;
+        if (m_sessionsAgain) {
+            m_sessionsAgain = false;
+            refreshSessions();
+        }
+        if (code != 0)
+            return;   // refresh() reports why the computer can't be reached
+        const QVariantList sessions = QJsonDocument::fromJson(out).array().toVariantList();
+        if (sessions != m_sessions) {
+            m_sessions = sessions;
+            emit sessionsChanged();
+        }
+    }, 10000);
+}
+
+void Remote::endSession(const QString &path) {
+    if (path.isEmpty())
+        return;
+    // The list refreshes once it's gone, not before.
+    if (path == m_currentPath)
+        leaveCurrent();
+    run({QStringLiteral("stop"), path}, {}, [this](int code, const QByteArray &, const QByteArray &err) {
+        if (code != 0 && !QString::fromUtf8(err).contains(QLatin1String("no live session")))
+            setError(describeFailure(code, err));
+        refresh();
+    }, 10000);
+}
+
+void Remote::endIdle() {
+    run({QStringLiteral("end-idle")}, {}, [this](int code, const QByteArray &, const QByteArray &err) {
+        if (code != 0)
+            setError(describeFailure(code, err));
+        refresh();
+    }, 15000);
 }
 
 void Remote::open(const QString &path, const QString &name) {
@@ -239,6 +290,15 @@ void Remote::open(const QString &path, const QString &name) {
 }
 
 void Remote::close() {
+    leaveCurrent();
+    refresh();
+}
+
+void Remote::leaveCurrent() {
+    // The computer counts the phone as on a session while it reads the
+    // screen; say it left, so End idle can take it straight away.
+    if (!m_currentPath.isEmpty())
+        run({QStringLiteral("left"), m_currentPath}, {}, [](int, const QByteArray &, const QByteArray &) {}, 8000);
     ++m_generation;
     m_currentPath.clear();
     m_currentName.clear();
@@ -246,7 +306,6 @@ void Remote::close() {
     m_pollInFlight = false;
     emit currentChanged();
     emit screenChanged();
-    refresh();
 }
 
 void Remote::setPolling(bool on) {
@@ -373,11 +432,7 @@ void Remote::sendSize() {
 }
 
 void Remote::stop() {
-    if (m_currentPath.isEmpty())
-        return;
-    const QString path = m_currentPath;
-    run({QStringLiteral("stop"), path}, {}, [this](int, const QByteArray &, const QByteArray &) { refresh(); }, 8000);
-    close();
+    endSession(m_currentPath);
 }
 
 void Remote::openTerminal() {

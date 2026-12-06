@@ -6,6 +6,7 @@ import QtQuick.Controls
 AbstractButton {
     id: key
     property bool accent: false
+    property color accentColor: theme.accent
     property string family: win.mono
     property int pixelSize: 16
     implicitHeight: 40
@@ -14,7 +15,7 @@ AbstractButton {
 
     background: Rectangle {
         radius: 6
-        color: key.accent ? (key.down ? Qt.darker(theme.accent, 1.3) : theme.accent)
+        color: key.accent ? (key.down ? Qt.darker(key.accentColor, 1.3) : key.accentColor)
                           : (key.down ? win.line : win.surface)
         border.width: key.accent ? 0 : 1
         border.color: win.line
